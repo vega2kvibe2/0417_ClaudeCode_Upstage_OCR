@@ -1,0 +1,12 @@
+.mcp.json
+.env
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+backend/uploads/
+backend/data/expenses.json
+node_modules/
+dist/
+.vercel/

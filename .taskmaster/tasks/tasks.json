@@ -1,0 +1,277 @@
+{
+  "master": {
+    "tasks": [
+      {
+        "id": 1,
+        "title": "스토리지 서비스 구현",
+        "description": "expenses.json 파일 읽기/쓰기/추가 기능을 제공하는 storage_service.py 구현",
+        "details": "backend/services/storage_service.py 파일을 생성하고 다음 함수들을 구현:\n\n1. load_expenses() -> list: expenses.json 읽어서 리스트 반환 (파일 없으면 빈 리스트)\n2. save_expenses(data: list) -> None: 전체 리스트를 expenses.json에 저장\n3. append_expense(item: dict) -> dict: UUID 생성 후 리스트에 추가하고 저장, 추가된 항목 반환\n4. get_expense_by_id(expense_id: str) -> dict | None: ID로 특정 항목 조회\n5. update_expense(expense_id: str, updated_data: dict) -> dict | None: 특정 항목 업데이트\n6. delete_expense(expense_id: str) -> bool: 특정 항목 삭제\n\nimport json, uuid, datetime, pathlib 사용. main.py의 DATA_FILE_PATH 참조.",
+        "testStrategy": "단위 테스트로 각 함수 검증:\n- 파일이 없을 때 빈 리스트 반환 확인\n- append 후 파일에 정상 저장 확인\n- UUID가 자동 생성되는지 확인\n- 존재하지 않는 ID로 delete 시 False 반환 확인",
+        "priority": "high",
+        "dependencies": [],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 2,
+        "title": "이미지 전처리 유틸리티 구현",
+        "description": "JPG/PNG/PDF를 Base64로 인코딩하는 전처리 함수 작성",
+        "details": "backend/services/image_utils.py 생성:\n\n1. image_to_base64(file_bytes: bytes, content_type: str) -> str:\n   - JPG/PNG: Pillow로 로드 후 Base64 인코딩\n   - PDF: pdf2image로 첫 페이지를 이미지로 변환 후 Base64 인코딩\n   - 지원하지 않는 형식이면 ValueError 발생\n\n2. validate_file(file_bytes: bytes, content_type: str) -> bool:\n   - MIME 타입 검증 (image/jpeg, image/png, application/pdf)\n   - 파일 크기 검증 (10MB 이하)\n   - True/False 반환\n\nfrom PIL import Image, from pdf2image import convert_from_bytes 사용.",
+        "testStrategy": "단위 테스트:\n- JPG 파일을 Base64로 변환 후 디코딩하여 동일한 이미지인지 확인\n- PDF 파일을 이미지로 변환 확인\n- 10MB 초과 파일 검증 실패 확인\n- 지원하지 않는 형식(.gif) 검증 실패 확인",
+        "priority": "high",
+        "dependencies": [],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 3,
+        "title": "Upstage Vision LLM 연동 구현",
+        "description": "LangChain + Upstage Vision LLM으로 영수증 OCR 파싱하는 ocr_service.py 구현",
+        "details": "backend/services/ocr_service.py 생성:\n\n1. parse_receipt(file_bytes: bytes, content_type: str) -> dict:\n   - image_utils.image_to_base64() 호출하여 전처리\n   - ChatUpstage 모델 초기화 (model=\"document-digitization-vision\", api_key=os.getenv(\"UPSTAGE_API_KEY\"))\n   - PromptTemplate 작성: 시스템 프롬프트에 JSON 스키마 명시 (store_name, receipt_date, items, total_amount 등)\n   - JsonOutputParser로 출력 구조화\n   - LangChain Chain 구성: prompt | model | parser\n   - 파싱 결과 반환 (dict)\n   - 타임아웃 15초 설정\n   - 예외 발생 시 상세 에러 메시지 포함하여 재발생\n\n시스템 프롬프트 예시:\n\"당신은 영수증 OCR 전문가입니다. 이미지를 분석하여 다음 JSON 형식으로만 응답하세요: {store_name, receipt_date, receipt_time, category, items[{name, quantity, unit_price, total_price}], subtotal, discount, tax, total_amount, payment_method}\"\n\nfrom langchain_upstage import ChatUpstage\nfrom langchain.prompts import PromptTemplate\nfrom langchain.output_parsers import JsonOutputParser 사용.",
+        "testStrategy": "통합 테스트:\n- images/01_emart.png 파일로 파싱 실행\n- 반환된 JSON에 store_name, receipt_date, total_amount 필드 존재 확인\n- items 배열이 비어있지 않은지 확인\n- 타임아웃 테스트 (네트워크 차단 시나리오)",
+        "priority": "high",
+        "dependencies": [
+          2
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 4,
+        "title": "POST /api/upload 엔드포인트 구현",
+        "description": "영수증 파일 업로드 및 OCR 파싱 API 완성",
+        "details": "backend/routers/upload.py 수정:\n\n1. @router.post(\"/upload\") 함수 구현\n   - 파라미터: file: UploadFile = File(...)\n   - file.content_type 및 file.size 검증 (image_utils.validate_file)\n   - 10MB 초과 시 HTTPException(400, \"파일 크기가 10MB를 초과합니다\")\n   - 지원하지 않는 형식 시 HTTPException(400, \"지원하지 않는 파일 형식입니다\")\n   - file_bytes = await file.read()\n   - ocr_service.parse_receipt(file_bytes, file.content_type) 호출\n   - 파싱 결과에 id(UUID), created_at(ISO 8601), raw_image_path(파일명) 추가\n   - storage_service.append_expense()로 저장하지 않고 파싱 결과만 반환 (사용자가 수정 후 저장하도록)\n   - OCR 실패 시 HTTPException(500, \"OCR 파싱에 실패했습니다\")\n\nfrom fastapi import File, UploadFile, HTTPException\nimport uuid, datetime 사용.",
+        "testStrategy": "E2E 테스트:\n- curl로 JPG 파일 업로드하여 JSON 응답 확인\n- 10MB 초과 파일 업로드 시 400 오류 확인\n- PDF 파일 업로드 정상 동작 확인\n- .gif 파일 업로드 시 400 오류 확인\n- Postman으로 업로드 진행률 확인",
+        "priority": "high",
+        "dependencies": [
+          1,
+          3
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 5,
+        "title": "POST /api/expenses 엔드포인트 추가",
+        "description": "파싱 결과를 사용자가 수정 후 저장하는 API 구현",
+        "details": "backend/routers/expenses.py에 새 엔드포인트 추가:\n\n@router.post(\"/expenses\")\nasync def save_expense(expense_data: dict):\n    # Pydantic 모델로 검증 (ExpenseCreate 스키마)\n    # id가 없으면 UUID 생성, created_at이 없으면 현재 시각 설정\n    # storage_service.append_expense(expense_data) 호출\n    # 저장된 항목 반환 (201 Created)\n\nPydantic 모델 정의 (backend/schemas.py 생성):\nclass ItemSchema(BaseModel):\n    name: str\n    quantity: int\n    unit_price: int\n    total_price: int\n\nclass ExpenseCreate(BaseModel):\n    store_name: str\n    receipt_date: str  # YYYY-MM-DD\n    receipt_time: str | None = None\n    category: str\n    items: list[ItemSchema]\n    subtotal: int\n    discount: int = 0\n    tax: int = 0\n    total_amount: int\n    payment_method: str | None = None\n    raw_image_path: str | None = None",
+        "testStrategy": "API 테스트:\n- 유효한 expense 데이터 POST 후 201 응답 확인\n- GET /api/expenses로 저장된 항목 조회 확인\n- 필수 필드 누락 시 422 오류 확인",
+        "priority": "high",
+        "dependencies": [
+          1
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 6,
+        "title": "GET /api/expenses 날짜 필터링 구현",
+        "description": "전체 지출 내역 조회 및 날짜 범위 필터링 기능 완성",
+        "details": "backend/routers/expenses.py의 get_expenses 함수 수정:\n\n@router.get(\"/expenses\")\nasync def get_expenses(from_date: str | None = None, to_date: str | None = None):\n    # storage_service.load_expenses() 호출\n    # from_date, to_date가 있으면 receipt_date 기준으로 필터링\n    # 날짜 형식: YYYY-MM-DD\n    # from_date <= receipt_date <= to_date 조건\n    # 필터링된 리스트 반환\n\nfrom datetime import datetime 사용하여 날짜 비교.\n잘못된 날짜 형식이면 HTTPException(400, \"잘못된 날짜 형식입니다\").",
+        "testStrategy": "API 테스트:\n- GET /api/expenses?from=2025-07-01&to=2025-07-31로 조회하여 해당 기간 내역만 반환되는지 확인\n- from, to 없이 조회 시 전체 내역 반환 확인\n- 잘못된 날짜 형식으로 요청 시 400 오류 확인",
+        "priority": "medium",
+        "dependencies": [
+          1
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 7,
+        "title": "PUT /api/expenses/{id} 구현",
+        "description": "지출 항목 수정 API 완성",
+        "details": "backend/routers/expenses.py의 update_expense 함수 구현:\n\n@router.put(\"/expenses/{expense_id}\")\nasync def update_expense(expense_id: str, updated_data: dict):\n    # storage_service.update_expense(expense_id, updated_data) 호출\n    # 존재하지 않는 ID면 HTTPException(404, \"항목을 찾을 수 없습니다\")\n    # 수정된 항목 반환 (200 OK)\n\nstorage_service.update_expense()는 기존 항목의 필드를 updated_data로 병합 (dict.update()).",
+        "testStrategy": "API 테스트:\n- 특정 항목의 store_name을 수정 후 GET으로 확인\n- 존재하지 않는 ID로 PUT 요청 시 404 오류 확인\n- 부분 업데이트 (일부 필드만 수정) 정상 동작 확인",
+        "priority": "medium",
+        "dependencies": [
+          1
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 8,
+        "title": "DELETE /api/expenses/{id} 구현",
+        "description": "지출 항목 삭제 API 완성",
+        "details": "backend/routers/expenses.py의 delete_expense 함수 구현:\n\n@router.delete(\"/expenses/{expense_id}\")\nasync def delete_expense(expense_id: str):\n    # storage_service.delete_expense(expense_id) 호출\n    # 삭제 성공 시 {\"message\": \"삭제되었습니다\"} 반환 (200 OK)\n    # 존재하지 않는 ID면 HTTPException(404, \"항목을 찾을 수 없습니다\")\n\nstorage_service.delete_expense()는 ID가 일치하는 항목을 리스트에서 제거하고 저장.",
+        "testStrategy": "API 테스트:\n- 항목 생성 → DELETE → GET으로 삭제 확인\n- 존재하지 않는 ID로 DELETE 요청 시 404 오류 확인\n- 동일 ID로 두 번 DELETE 시 두 번째는 404 확인",
+        "priority": "medium",
+        "dependencies": [
+          1
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 9,
+        "title": "GET /api/summary 통계 API 구현",
+        "description": "총 지출, 이번 달 지출, 카테고리별 합계 반환 API 완성",
+        "details": "backend/routers/summary.py의 get_summary 함수 구현:\n\n@router.get(\"/summary\")\nasync def get_summary(month: str | None = None):\n    # storage_service.load_expenses() 호출\n    # month가 있으면 YYYY-MM 형식으로 해당 월 필터링\n    # total_amount 합산하여 총 지출 계산\n    # 현재 월(datetime.now()) 기준으로 이번 달 지출 계산\n    # category별로 그룹핑하여 합계 계산\n    # 반환 형식:\n    {\n      \"total_amount\": int,\n      \"this_month_amount\": int,\n      \"category_summary\": [{\"category\": str, \"amount\": int}, ...]\n    }\n\nfrom collections import defaultdict 사용하여 카테고리별 집계.",
+        "testStrategy": "API 테스트:\n- 여러 항목 저장 후 GET /api/summary 호출하여 총합 확인\n- month 파라미터로 특정 월 조회 확인\n- category_summary 배열에 각 카테고리 합계 정상 표시 확인",
+        "priority": "medium",
+        "dependencies": [
+          1
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 10,
+        "title": "프론트엔드 Vite + React 프로젝트 초기화",
+        "description": "frontend 디렉토리에 Vite + React + TailwindCSS 환경 설정",
+        "details": "1. npm create vite@latest frontend -- --template react\n2. cd frontend && npm install\n3. npm install -D tailwindcss postcss autoprefixer\n4. npx tailwindcss init -p\n5. tailwind.config.js 수정:\n   - content: [\"./index.html\", \"./src/**/*.{js,jsx}\"]\n   - theme.extend.keyframes에 slide-up, scale-in, fade-in 추가\n6. src/index.css에 @tailwind directives 추가\n7. npm install react-router-dom axios\n8. Pretendard 폰트 CDN을 index.html에 추가:\n   <link rel=\"stylesheet\" href=\"https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css\" />\n9. .env 파일 생성: VITE_API_BASE_URL=http://localhost:8000\n10. .env.production 파일 생성: VITE_API_BASE_URL=\"\" (상대 경로)\n\npackage.json scripts:\n- \"dev\": \"vite\"\n- \"build\": \"vite build\"\n- \"preview\": \"vite preview\"",
+        "testStrategy": "npm run dev 실행 후:\n- http://localhost:5173 접속하여 Vite 기본 화면 표시 확인\n- TailwindCSS 클래스 적용 확인 (임시 요소에 bg-blue-500 적용)\n- 브라우저 콘솔에 오류 없는지 확인",
+        "priority": "high",
+        "dependencies": [],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 11,
+        "title": "React Router 및 Axios 설정",
+        "description": "라우팅 구조 및 API 클라이언트 설정",
+        "details": "1. frontend/src/api/axios.js 생성:\nimport axios from 'axios'\nconst api = axios.create({\n  baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000',\n})\nexport default api\n\n2. frontend/src/App.jsx 수정:\nimport { BrowserRouter, Routes, Route } from 'react-router-dom'\nimport Dashboard from './pages/Dashboard'\nimport UploadPage from './pages/UploadPage'\nimport ExpenseDetail from './pages/ExpenseDetail'\n\nfunction App() {\n  return (\n    <BrowserRouter>\n      <Routes>\n        <Route path=\"/\" element={<Dashboard />} />\n        <Route path=\"/upload\" element={<UploadPage />} />\n        <Route path=\"/expense/:id\" element={<ExpenseDetail />} />\n      </Routes>\n    </BrowserRouter>\n  )\n}\n\n3. pages/, components/ 디렉토리 생성\n4. 각 페이지 파일에 임시 컴포넌트 작성 (\"Dashboard 페이지\" 텍스트만 표시)",
+        "testStrategy": "브라우저에서:\n- / 경로 접속 시 Dashboard 페이지 표시 확인\n- /upload 경로 접속 시 UploadPage 표시 확인\n- /expense/123 경로 접속 시 ExpenseDetail 표시 확인\n- 브라우저 뒤로가기/앞으로가기 정상 동작 확인",
+        "priority": "high",
+        "dependencies": [
+          10
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 12,
+        "title": "공통 UI 컴포넌트 구현 (Header, Toast, Badge)",
+        "description": "모든 페이지에서 사용할 공통 컴포넌트 작성",
+        "details": "1. frontend/src/components/Header.jsx:\n   - 로고(영수증 아이콘 + \"Receipt Tracker\" 텍스트)\n   - \"+ 영수증 추가\" 버튼 (클릭 시 /upload로 이동)\n   - 스타일: bg-white border-b border-gray-200 sticky top-0 z-30 h-16\n\n2. frontend/src/components/Toast.jsx:\n   - props: type (success/error/info), message, onClose\n   - 3초 후 자동 소멸 (useEffect + setTimeout)\n   - 스타일: fixed bottom-4 right-4, type에 따라 bg-green-500/bg-red-500/bg-blue-500\n   - animate-slide-up 적용\n\n3. frontend/src/components/Badge.jsx:\n   - props: category (식료품/외식/교통/쇼핑/의료/기타)\n   - category에 따라 색상 매핑 (green-100/orange-100/blue-100/purple-100/red-100/gray-100)\n   - 스타일: inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium\n\nreact-icons 라이브러리 설치 후 아이콘 사용: npm install react-icons",
+        "testStrategy": "Storybook 또는 임시 페이지에서:\n- Header 렌더링 후 버튼 클릭 시 /upload로 이동 확인\n- Toast 표시 후 3초 뒤 자동 소멸 확인\n- Badge에 각 카테고리 전달하여 색상 정상 표시 확인",
+        "priority": "medium",
+        "dependencies": [
+          11
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 13,
+        "title": "DropZone 및 ProgressBar 컴포넌트 구현",
+        "description": "파일 업로드 UI 컴포넌트 작성",
+        "details": "1. frontend/src/components/DropZone.jsx:\n   - props: onFileSelect (file 전달 콜백)\n   - 드래그 앤 드롭 지원 (onDragOver, onDragLeave, onDrop)\n   - 클릭하여 파일 선택 (<input type=\"file\" hidden />)\n   - 드래그 오버 시 border-indigo-500 bg-indigo-50\n   - 지원 형식 안내 텍스트: \"JPG, PNG, PDF · 최대 10MB\"\n   - 스타일: border-2 border-dashed border-gray-300 rounded-xl p-12 text-center\n\n2. frontend/src/components/ProgressBar.jsx:\n   - props: progress (0-100), message (\"OCR 분석 중...\")\n   - 스타일: w-full h-2 bg-gray-200 rounded-full\n   - 진행 바: h-full bg-indigo-500 rounded-full transition-[width]\n   - width 스타일을 progress%로 동적 설정\n\nreact-dropzone 라이브러리 사용 고려 또는 직접 구현.",
+        "testStrategy": "임시 페이지에서:\n- DropZone에 파일 드래그 시 border 색상 변경 확인\n- 파일 선택 후 onFileSelect 콜백 호출 확인\n- ProgressBar의 progress prop 변경하여 너비 애니메이션 확인",
+        "priority": "medium",
+        "dependencies": [
+          12
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 14,
+        "title": "ParsePreview 컴포넌트 구현",
+        "description": "OCR 파싱 결과를 미리보기 및 수정할 수 있는 폼 컴포넌트",
+        "details": "frontend/src/components/ParsePreview.jsx:\n- props: parsedData (OCR 파싱 결과 객체), onSave (저장 콜백), onCancel (취소 콜백)\n- 인라인 편집 가능한 입력 필드:\n  - 가게명, 날짜, 카테고리(드롭다운), 결제 수단\n  - 품목 목록 (각 품목의 이름, 수량, 단가, 합계)\n- \"저장\" / \"취소\" 버튼\n- useState로 편집 상태 관리\n- onSave 호출 시 수정된 데이터 전달\n\n스타일:\n- bg-white rounded-xl border border-gray-200 p-4\n- 각 입력 필드: border border-gray-300 rounded-lg px-3 py-2\n- 저장 버튼: Primary 스타일, 취소 버튼: Secondary 스타일",
+        "testStrategy": "임시 페이지에서:\n- parsedData를 props로 전달하여 초기값 표시 확인\n- 필드 수정 후 저장 버튼 클릭 시 onSave에 수정된 데이터 전달 확인\n- 취소 버튼 클릭 시 onCancel 호출 확인",
+        "priority": "medium",
+        "dependencies": [
+          12
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 15,
+        "title": "UploadPage 구현",
+        "description": "영수증 업로드 및 OCR 파싱 결과 미리보기 페이지 완성",
+        "details": "frontend/src/pages/UploadPage.jsx:\n\n1. 상태 관리:\n   - selectedFile (선택된 파일)\n   - isUploading (업로드 중 여부)\n   - parsedResult (OCR 파싱 결과)\n   - error (오류 메시지)\n   - toast (Toast 표시 상태)\n\n2. 파일 선택 시:\n   - DropZone의 onFileSelect에서 파일 받음\n   - FormData 생성 후 POST /api/upload 호출 (axios)\n   - isUploading = true, ProgressBar 표시\n   - 응답 성공 시 parsedResult 설정, ProgressBar 숨김\n   - 실패 시 error 설정, 빨간 배너 표시\n\n3. 저장 버튼 클릭 시:\n   - ParsePreview에서 수정된 데이터 받음\n   - POST /api/expenses로 저장\n   - localStorage에도 병행 저장 (Vercel 서버리스 대응)\n   - 성공 Toast 표시 후 / (대시보드)로 이동\n\n4. 취소 버튼 클릭 시 parsedResult 초기화\n\n레이아웃:\n- Header 포함\n- DropZone → ProgressBar → ParsePreview 순서로 배치\n- max-w-4xl mx-auto px-4 py-6",
+        "testStrategy": "E2E 테스트:\n- 이미지 파일 업로드하여 OCR 파싱 결과 표시 확인\n- ParsePreview에서 필드 수정 후 저장하여 대시보드로 이동 확인\n- 10MB 초과 파일 업로드 시 오류 배너 표시 확인\n- localStorage에 데이터 저장 확인 (개발자 도구)",
+        "priority": "high",
+        "dependencies": [
+          13,
+          14
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 16,
+        "title": "ExpenseCard 및 SummaryCard 컴포넌트 구현",
+        "description": "대시보드에서 사용할 카드 컴포넌트 작성",
+        "details": "1. frontend/src/components/ExpenseCard.jsx:\n   - props: expense (지출 항목 객체), onClick (클릭 콜백)\n   - 표시 항목: 가게명, 날짜, 총 금액, 카테고리 Badge\n   - 스타일: bg-white rounded-xl border border-gray-200 shadow-sm hover:shadow-md p-4 cursor-pointer\n   - transition-shadow duration-200\n\n2. frontend/src/components/SummaryCard.jsx:\n   - props: title, amount\n   - 금액을 ₩ 형식으로 표시 (toLocaleString())\n   - 스타일: bg-white rounded-xl border border-gray-200 p-4\n   - title: text-sm text-gray-500\n   - amount: text-xl font-bold text-gray-900",
+        "testStrategy": "임시 페이지에서:\n- ExpenseCard에 샘플 데이터 전달하여 렌더링 확인\n- 카드 클릭 시 onClick 콜백 호출 확인\n- hover 시 그림자 변화 확인\n- SummaryCard에 금액 전달하여 ₩ 형식 표시 확인",
+        "priority": "medium",
+        "dependencies": [
+          12
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 17,
+        "title": "FilterBar 컴포넌트 구현",
+        "description": "날짜 범위 필터링 UI 컴포넌트",
+        "details": "frontend/src/components/FilterBar.jsx:\n- props: onFilter (from, to 전달 콜백), onReset (초기화 콜백)\n- 시작일, 종료일 입력 필드 (<input type=\"date\" />)\n- \"조회\" 버튼 (Primary 스타일)\n- \"초기화\" 버튼 (Secondary 스타일)\n- useState로 from, to 상태 관리\n- 조회 버튼 클릭 시 onFilter(from, to) 호출\n- 초기화 버튼 클릭 시 from, to를 빈 문자열로 설정하고 onReset() 호출\n\n스타일:\n- flex items-center gap-2\n- 입력 필드: border border-gray-300 rounded-lg px-3 py-2",
+        "testStrategy": "임시 페이지에서:\n- 날짜 입력 후 조회 버튼 클릭 시 onFilter에 날짜 전달 확인\n- 초기화 버튼 클릭 시 입력 필드 비워지고 onReset 호출 확인",
+        "priority": "medium",
+        "dependencies": [
+          12
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 18,
+        "title": "Dashboard 페이지 구현",
+        "description": "메인 대시보드 페이지: 통계 요약 및 지출 내역 목록",
+        "details": "frontend/src/pages/Dashboard.jsx:\n\n1. 상태 관리:\n   - expenses (지출 내역 배열)\n   - summary (통계 객체)\n   - filteredExpenses (필터링된 내역)\n   - isLoading (로딩 상태)\n\n2. useEffect로 마운트 시:\n   - GET /api/expenses 호출하여 expenses 설정\n   - GET /api/summary 호출하여 summary 설정\n   - localStorage에서도 데이터 로드 (Vercel 대응)\n\n3. FilterBar의 onFilter:\n   - GET /api/expenses?from=&to= 호출\n   - filteredExpenses 업데이트\n\n4. ExpenseCard 클릭 시:\n   - useNavigate()로 /expense/{id} 이동\n\n5. 빈 상태 처리:\n   - expenses.length === 0이면 Empty State 표시\n   - 안내 문구 + \"첫 영수증 등록하기\" 버튼 (/upload 이동)\n\n레이아웃:\n- Header\n- SummaryCard 2개 (총 지출, 이번달 지출)\n- FilterBar\n- ExpenseCard 그리드 (grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4)",
+        "testStrategy": "E2E 테스트:\n- 대시보드 접속 시 저장된 내역 카드로 표시 확인\n- SummaryCard에 총합 정상 표시 확인\n- 날짜 필터 적용 시 해당 기간 내역만 표시 확인\n- 카드 클릭 시 상세 페이지로 이동 확인\n- 내역 없을 때 Empty State 표시 확인",
+        "priority": "high",
+        "dependencies": [
+          16,
+          17
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 19,
+        "title": "ExpenseDetail 페이지 및 Modal 구현",
+        "description": "지출 상세/수정 페이지 및 삭제 확인 다이얼로그",
+        "details": "1. frontend/src/components/Modal.jsx:\n   - props: isOpen, title, message, onConfirm, onCancel\n   - 오버레이: fixed inset-0 bg-black/50 z-40\n   - 다이얼로그: bg-white rounded-2xl shadow-xl p-6 w-full max-w-sm\n   - 확인/취소 버튼 (Danger/Secondary 스타일)\n   - animate-scale-in 적용\n\n2. frontend/src/pages/ExpenseDetail.jsx:\n   - useParams()로 ID 추출\n   - useEffect로 GET /api/expenses 호출 후 ID로 필터링\n   - 원본 이미지 미리보기 (raw_image_path)\n   - ParsePreview와 유사한 EditForm (재사용 또는 별도 작성)\n   - \"수정 저장\" 버튼: PUT /api/expenses/{id} 호출\n   - \"삭제\" 버튼: Modal 열기\n   - Modal 확인 시: DELETE /api/expenses/{id} 호출 후 / (대시보드)로 이동\n\n레이아웃:\n- Header\n- 이미지 미리보기 (max-h-300px)\n- EditForm\n- 삭제/수정 저장 버튼",
+        "testStrategy": "E2E 테스트:\n- 대시보드에서 카드 클릭 시 상세 페이지 표시 확인\n- 필드 수정 후 저장하여 변경 사항 반영 확인\n- 삭제 버튼 클릭 시 Modal 표시 확인\n- Modal 확인 시 항목 삭제되고 대시보드로 이동 확인\n- Modal 취소 시 삭제되지 않음 확인",
+        "priority": "medium",
+        "dependencies": [
+          12,
+          14
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 20,
+        "title": "Vercel 배포 설정 및 E2E 검증",
+        "description": "vercel.json 작성 및 배포 후 전체 기능 검증",
+        "details": "1. vercel.json 작성 (프로젝트 루트):\n{\n  \"builds\": [\n    {\"src\": \"frontend/package.json\", \"use\": \"@vercel/static-build\", \"config\": {\"distDir\": \"dist\"}},\n    {\"src\": \"backend/main.py\", \"use\": \"@vercel/python\"}\n  ],\n  \"routes\": [\n    {\"src\": \"/api/(.*)\", \"dest\": \"backend/main.py\"},\n    {\"src\": \"/(.*)\", \"dest\": \"frontend/$1\"}\n  ]\n}\n\n2. frontend/package.json에 vercel-build 스크립트 추가:\n\"scripts\": {\n  \"vercel-build\": \"vite build\"\n}\n\n3. Vercel 프로젝트 생성 및 GitHub 연동\n4. 환경변수 설정:\n   - UPSTAGE_API_KEY (Vercel 대시보드)\n5. git push로 자동 배포\n\n6. E2E 검증 체크리스트:\n   - JPG 영수증 업로드 → OCR 파싱 확인\n   - ParsePreview 수정 → 저장 → 대시보드 확인\n   - 날짜 필터 적용 확인\n   - 상세 페이지 진입 → 수정/삭제 확인\n   - PDF 파일 업로드 확인\n   - 10MB 초과 파일 오류 확인\n   - CORS 오류 없는지 확인",
+        "testStrategy": "배포된 URL에서:\n- E2E-01: JPG 업로드 → 파싱 결과 표시\n- E2E-02: 필드 수정 → 저장 → 대시보드 확인\n- E2E-03: 날짜 필터 적용\n- E2E-04: 상세 페이지 진입\n- E2E-05: 항목 삭제 → 목록 갱신\n- E2E-06: PDF 업로드\n- E2E-07: 10MB 초과 파일 오류\n- E2E-08: 지원하지 않는 형식 오류\n모든 시나리오 통과 확인",
+        "priority": "high",
+        "dependencies": [
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          15,
+          18,
+          19
+        ],
+        "status": "pending",
+        "subtasks": []
+      }
+    ],
+    "metadata": {
+      "created": "2026-04-17T07:56:30.496Z",
+      "updated": "2026-04-17T07:56:30.497Z",
+      "description": "Tasks for master context"
+    }
+  }
+}

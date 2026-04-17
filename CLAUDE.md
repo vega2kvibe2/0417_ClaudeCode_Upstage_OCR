@@ -92,3 +92,7 @@ React (Vite) → Axios → FastAPI
 
 - `PRD_영수증_지출관리앱.md` — 전체 요구사항 정의서 (수용 기준 포함)
 - `프로그램개요서_영수증_지출관리앱.md` — 아키텍처, API 설계, UI 컴포넌트 트리, 개발 일정
+
+### Commit & Push 규칙
+* main branch commit 은 반드시 확인을 받은 후에 해야 합니다. 
+* main branch Push도 반드시 확인을 받은 후에 해야 합니다. 알아서 마음대로 push 하면 안됩니다.
